@@ -141,8 +141,8 @@ select{font:16px var(--f);padding:10px;border-radius:10px;border:2px solid var(-
   <div class="bar">
     <h1>足場作図</h1>
     <span class="sync" id="sync">この端末に保存</span>
+    <button class="btn" id="backupBtn">バックアップ</button>
     <button class="btn blue" id="addSite">＋ 現場を追加</button>
-    
   </div>
   <div class="scrollv"><div class="wrap">
     <p class="lead">現場ごとに図面を分けて残せるよ。図面には描いた日が作図日として入って、あとで開き直しても変わらない。</p>
@@ -252,6 +252,17 @@ select{font:16px var(--f);padding:10px;border-radius:10px;border:2px solid var(-
     <label class="row"><span>この図面のフォルダ</span><select id="dwgFolder"></select></label>
     <div class="row"><span>この図面<small>消すと元に戻せない</small></span><button class="btn danger" id="dwgDel">図面を消す</button></div>
     <div class="acts"><button class="btn pri" id="setClose">閉じる</button></div>
+  </div>
+</div>
+
+<div class="sheet" id="backupBox" hidden>
+  <div class="box">
+    <h2>バックアップ</h2>
+    <p id="backupCount"></p>
+    <div class="row"><span>書き出す<small>全部の現場と図面を1つのファイルにする</small></span><button class="btn pri" id="backupOut">書き出す</button></div>
+    <div class="row"><span>読み込む<small>書き出したファイルをこの端末に足す</small></span><button class="btn" id="backupIn">読み込む</button></div>
+    <input type="file" id="backupFile" accept=".json,application/json" hidden>
+    <div class="acts"><button class="btn" id="backupClose">閉じる</button></div>
   </div>
 </div>
 
@@ -1303,6 +1314,105 @@ $('expBtn').onclick=()=>{
     downloads.save({filename:(site||'現場')+'_'+(cur.title||'図面')+'_'+(cur.drawnAt?ymd(cur.drawnAt):'')+'.png',data:b}).catch(()=>toast('保存はやめたよ'))},'image/png')};
 };
 $('imgClose').onclick=()=>{$('imgBox').hidden=true;$('imgOut').src=''};
+
+/* ---- backup ---- */
+const BK_FORMAT='ashiba-backup',BK_VERSION=1;
+const isObj=v=>!!v&&typeof v==='object'&&!Array.isArray(v);
+const countText=(s,d)=>'現場'+s+'件・図面'+d+'枚';
+function backupName(t){const d=new Date(t),z=n=>String(n).padStart(2,'0');return 'ashiba-backup_'+ymd(t)+'-'+z(d.getHours())+z(d.getMinutes())+'.json'}
+function makeBackup(t){
+  return {format:BK_FORMAT,version:BK_VERSION,exportedAt:t,counts:{sites:Object.keys(S.sites).length,drawings:Object.keys(S.drawings).length},
+    data:{sites:S.sites,drawings:S.drawings,digits:S.digits,settings:S.settings}};
+}
+// a file can come from anywhere: keep only shapes the drawing code can handle, and leave good data as it is
+const bkNum=(v,d=0)=>typeof v==='number'&&isFinite(v)?v:d;
+const bkId=v=>typeof v==='string'&&/^[\w-]{1,100}$/.test(v)&&!(v in {});
+const bkPts=a=>(Array.isArray(a)?a:[]).filter(p=>Array.isArray(p)&&typeof p[0]==='number'&&typeof p[1]==='number');
+const bkList=(a,f)=>(Array.isArray(a)?a:[]).filter(isObj).map(f);
+const bkNums=(o,ks)=>{const n=Object.assign({},o);for(const k of ks)n[k]=bkNum(o[k]);return n};
+const bkText=(v,d)=>typeof v==='string'?v:v===undefined||v===null?d:String(v);
+function cleanSite(o){
+  const n=Object.assign({},o,{name:bkText(o.name,''),createdAt:bkNum(o.createdAt),updatedAt:bkNum(o.updatedAt)});
+  if('folders' in o) n.folders=bkList(o.folders,f=>f).filter(f=>bkId(f.id)).map(f=>Object.assign({},f,{name:bkText(f.name,'フォルダ')}));
+  return n;
+}
+function cleanDrawing(o){
+  return Object.assign({},o,{title:bkText(o.title,''),createdAt:bkNum(o.createdAt),updatedAt:bkNum(o.updatedAt),drawnAt:bkNum(o.drawnAt,null),
+    lines:bkList(o.lines,l=>bkNums(l,['x1','y1','x2','y2'])),
+    labels:bkList(o.labels,l=>Object.assign(bkNums(l,['x','y']),{size:Math.abs(bkNum(l.size,22))||22,value:bkText(l.value,'')})),
+    circles:bkList(o.circles,k=>Object.assign(bkNums(k,['cx','cy']),{rx:Math.abs(bkNum(k.rx)),ry:Math.abs(bkNum(k.ry))})),
+    paths:bkList(o.paths,q=>Object.assign({},q,{pts:bkPts(q.pts)}))});
+}
+function cleanDigit(o){
+  if(!bkId(o.id)||!/^\d$/.test(o.d)||!Array.isArray(o.strokes)) return null;
+  const strokes=o.strokes.map(bkPts).filter(a=>a.length);return strokes.length?Object.assign({},o,{strokes,at:bkNum(o.at)}):null;
+}
+function readBackup(text){
+  let j;try{j=JSON.parse(text)}catch(e){throw new Error('ファイルが壊れているか、バックアップのファイルじゃないみたい。')}
+  if(!isObj(j)||j.format!==BK_FORMAT) throw new Error('足場作図のバックアップのファイルじゃないみたい。');
+  if(j.version!==BK_VERSION) throw new Error('このアプリでは読めない版のバックアップだよ。アプリを新しくしてから試してね。');
+  const d=j.data;const bad=()=>new Error('ファイルの中身が壊れているみたい。');
+  if(!isObj(d)||!isObj(d.sites)||!isObj(d.drawings)) throw bad();
+  const sites=Object.values(d.sites),drawings=Object.values(d.drawings);
+  if(!sites.every(o=>isObj(o)&&bkId(o.id))||!drawings.every(o=>isObj(o)&&bkId(o.id)&&bkId(o.siteId))) throw bad();
+  return {at:bkNum(j.exportedAt),sites:sites.map(cleanSite),drawings:drawings.map(cleanDrawing),
+    digits:bkList(isObj(d.digits)?d.digits.items:[],cleanDigit).filter(Boolean)};
+}
+// all or nothing: if the device can't keep the result, everything goes back to how it was
+function applyBackup(b){
+  const old={sites:S.sites,drawings:S.drawings,items:S.digits.items};
+  const r={sites:0,drawings:0,skipped:0};const put=[];
+  clearTimeout(lsT);
+  try{
+    S.sites=Object.assign({},S.sites);S.drawings=Object.assign({},S.drawings);
+    for(const o of b.sites){if(applyRemote(Object.assign({},o,{kind:'site'}))){r.sites++;put.push('s_'+o.id)}else r.skipped++}
+    for(const o of b.drawings){if(applyRemote(Object.assign({},o,{kind:'drawing'}))){r.drawings++;put.push('d_'+o.id)}else r.skipped++}
+    if(mergeDigits({items:b.digits})) put.push('digits');
+    localStorage.setItem(LS,JSON.stringify(S));
+  }catch(e){
+    S.sites=old.sites;S.drawings=old.drawings;S.digits.items=old.items;setUserTemplates(old.items);saveLocal();throw e;
+  }
+  for(const k of put){
+    if(k==='digits') putDigits();
+    else if(k[0]==='s') dbPut(k,Object.assign({kind:'site'},S.sites[k.slice(2)]));
+    else dbPut(k,Object.assign({kind:'drawing'},S.drawings[k.slice(2)]));
+  }
+  return r;
+}
+const tell=(title,msg)=>ask({title,msg,input:false,ok:'OK'});
+$('backupBtn').onclick=()=>{$('backupCount').textContent='この端末には'+countText(Object.keys(S.sites).length,Object.keys(S.drawings).length)+'あるよ。';$('backupBox').hidden=false};
+$('backupClose').onclick=()=>{$('backupBox').hidden=true};
+$('backupOut').onclick=async()=>{
+  saveLocalNow();
+  const t=now(),b=makeBackup(t),name=backupName(t),json=JSON.stringify(b),what=countText(b.counts.sites,b.counts.drawings);
+  const blob=new Blob([json],{type:'application/json'});
+  $('backupBox').hidden=true;
+  if(downloads){
+    try{await downloads.save({filename:name,data:blob})}catch(e){toast('書き出しはやめたよ');return}
+    tell('書き出したよ',what+'を「'+name+'」に入れたよ。');return;
+  }
+  // phones and tablets: the share sheet can save to Files; computers just download
+  const f=new File([blob],name,{type:'application/json'});
+  if(navigator.maxTouchPoints>0&&navigator.canShare&&navigator.canShare({files:[f]})){
+    try{await navigator.share({files:[f]});tell('書き出したよ',what+'を「'+name+'」に入れたよ。保存先にファイルがあるか確かめてね。');return}
+    catch(e){if(e&&e.name==='AbortError'){toast('書き出しはやめたよ');return}}
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();
+  setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},60000);
+  tell('ダウンロードを始めたよ',what+'が「'+name+'」に入っているよ。ダウンロード先にファイルがあるか確かめてね。');
+};
+$('backupIn').onclick=()=>{$('backupFile').value='';$('backupFile').click()};
+$('backupFile').onchange=async()=>{
+  const f=$('backupFile').files[0];if(!f) return;
+  $('backupBox').hidden=true;
+  const text=await f.text().catch(()=>'');
+  let b;try{b=readBackup(text)}catch(e){tell('読み込めなかった',(e&&e.message||'')+'この端末のデータは変わっていないよ。');return}
+  const ok=await ask({title:'読み込む？',msg:(b.at?fmtDate(b.at)+'に書き出した':'')+countText(b.sites.length,b.drawings.length)+'を足すよ。同じ図面は新しいほうを残す。前に消したものも、ファイルにあれば戻るよ。',input:false,ok:'読み込む'});
+  if(ok===null) return;
+  let r;try{r=applyBackup(b)}catch(e){tell('読み込めなかった','端末の空きが足りないか、保存に失敗したよ。この端末のデータは読み込む前のまま。');return}
+  renderHome();
+  tell('読み込んだよ',countText(r.sites,r.drawings)+'を取り込んだよ。'+(r.skipped?'残りの'+r.skipped+'件は、この端末のほうが同じか新しいのでそのまま。':''));
+};
 
 document.addEventListener('visibilitychange',()=>{if(document.hidden){flushPending();if(cur)saveNow();else saveLocalNow()}});
 window.addEventListener('pagehide',()=>{if(cur)saveNow();else saveLocalNow()});
