@@ -247,7 +247,7 @@ select{font:16px var(--f);padding:10px;border-radius:10px;border:2px solid var(-
   <div class="box">
     <h2>設定</h2>
     <label class="row"><span>指でも描く<small>オフにすると、指は移動と拡大だけになる</small></span><input type="checkbox" class="sw" id="setFinger"></label>
-    <label class="row"><span>スパン割付を表示<small>寸法の入った線に、1829・1524・1219・914・610 の組み合わせを目盛りで出す</small></span><input type="checkbox" class="sw" id="setSpans"></label>
+    <label class="row"><span>スパン割付を表示<small>寸法の入った線に、1800・1500・1200・900・600 の組み合わせを目盛りで出す</small></span><input type="checkbox" class="sw" id="setSpans"></label>
     <div class="row" hidden><span>覚えた手書きのクセ<small id="learnCount"></small></span><button class="btn" id="learnReset">リセット</button></div>
     <label class="row"><span>この図面のフォルダ</span><select id="dwgFolder"></select></label>
     <div class="row"><span>この図面<small>消すと元に戻せない</small></span><button class="btn danger" id="dwgDel">図面を消す</button></div>
@@ -619,15 +619,15 @@ function drawPaper(c,d,sc,vis){
 }
 
 /* ================= drawing render ================= */
-const SPANS=[1829,1524,1219,914,610];const comboCache=new Map();
+const SPANS=[1800,1500,1200,900,600];const comboCache=new Map();
 function spanCombo(L){
   if(!(L>=600&&L<=300000)) return null;
   if(comboCache.has(L)) return comboCache.get(L);
-  let best=null;const maxA=Math.ceil(L/1829);
+  let best=null;const maxA=Math.ceil(L/1800);
   for(let a=Math.max(0,maxA-3);a<=maxA;a++)for(let b=0;b<3;b++)for(let c=0;c<3;c++)for(let d=0;d<3;d++)for(let e=0;e<3;e++){
-    const sum=a*1829+b*1524+c*1219+d*914+e*610;if(sum<L) continue;
+    const sum=a*1800+b*1500+c*1200+d*900+e*600;if(sum<L) continue;
     const pcs=a+b+c+d+e;const cost=(sum-L)+120*pcs+60*(b+c+d+e);
-    if(!best||cost<best.cost)best={cost,sum,list:[...Array(a).fill(1829),...Array(b).fill(1524),...Array(c).fill(1219),...Array(d).fill(914),...Array(e).fill(610)]};
+    if(!best||cost<best.cost)best={cost,sum,list:[...Array(a).fill(1800),...Array(b).fill(1500),...Array(c).fill(1200),...Array(d).fill(900),...Array(e).fill(600)]};
   }
   comboCache.set(L,best);return best;
 }
